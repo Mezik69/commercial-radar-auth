@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://id.vk.ru https://api.vk.com; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>Commercial Radar — проверка ВК</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111316;color:#e8e9eb;font:16px/1.6 system-ui,sans-serif;padding:24px}
+main{width:min(100%,560px);padding:30px;background:#1a1e22;border:1px solid #333a42;border-radius:20px}h1{font-size:30px;line-height:1.15;margin:0 0 12px}p{color:#b4bdc6}button{font:inherit;font-weight:600;cursor:pointer;border:0;background:#d8e9ff;color:#152237;padding:12px 16px;border-radius:10px;margin:6px 6px 6px 0}button.secondary{color:#e8e9eb;background:#333c47}button:disabled{opacity:.5;cursor:default}#status{padding:14px;border:1px solid #3d4650;border-radius:10px;overflow-wrap:anywhere;white-space:pre-line}small{display:block;color:#a6afb9;margin-top:12px}a{color:#c6e2ff}[hidden]{display:none!important}
+</style></head>
+<body><main><h1>Commercial Radar</h1><p>Проверка доступа к API ВКонтакте. Запрашиваем только разрешения «Сообщества» и «Стена». Выполняем небольшие запросы на чтение. Ничего не публикуем и не отправляем сообщения.</p>
+<button id="login" disabled>Войти через VK ID</button>
+<div id="status" role="status" aria-live="polite">Проверяем страницу…</div>
+<section id="after" hidden><button id="probe">Проверить API в браузере</button>
+<button id="copy" class="secondary">Скопировать токен для теста в GitHub</button>
+<button id="clear" class="secondary">Завершить тест</button>
+<small>Токен хранится только в памяти этой вкладки. Если необходимо проверить облачный сервер, вставь токен непосредственно в секрет VK_USER_PROBE_TOKEN в своём приватном GitHub-репозитории. Не отправляй его в чат и не сохраняй в файлы. Удали секрет после проверки.</small></section>
+<small>Тестовая страница для владельца приложения. Без аналитики, внешних скриптов и сбора результатов. Приложение 54974810.</small>
+</main><script>
+"use strict";
+(() => {
+  const ID = "54974810", REDIRECT = "https://mezik69.github.io/commercial-radar-auth/callback.html";
+  const AUTH = "https://id.vk.ru", API = "https://api.vk.com/method/";
+  const KEY = "commercial-radar-auth-pkce-v1", MAX_AGE = 15 * 60 * 1000;
+  const $ = (id) => document.getElementById(id);
+  const show = (msg) => { $("status").textContent = msg; };
+  let token = "", until = 0, scopes = "", timer;
+  const b64 = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");
+  const random = () => b64(crypto.getRandomValues(new Uint8Array(32)));
+  function discard() { token = ""; until = 0; scopes = ""; clearTimeout(timer); $("after").hidden = true; $("login").disabled = false; }
+  function valid() { return token && Date.now() < until; }
+  function statusPrefix() { return "Вход выполнен. Полученные доступы: " + scopes + ".\n"; }
+  function safeScopes(value) {
+    if (typeof value !== "string") return "ВК не указал";
+    const allowed = new Set(["groups","wall","vkid.personal_info","email","phone","offline"]);
+    const found = value.split(/[ ,]+/).filter(s=>allowed.has(s));
+    return found.length ? Array.from(new Set(found)).join(", ") : "ВК не указал распознаваемые права";
+  }
+  async function post(url, params) {
+    const controller = new AbortController();
+    const timeout = setTimeout(()=>controller.abort(), 15000);
+    try {
+      const r = await fetch(url,{method:"POST",body:new URLSearchParams(params),credentials:"omit",redirect:"error",cache:"no-store",referrerPolicy:"no-referrer",signal:controller.signal});
+      return {http:r.status,data:await r.json()};
+    } finally { clearTimeout(timeout); }
+  }
+  async function start() {
+    discard(); $("login").disabled = true;
+    try {
+      const verifier = random(), state = random();
+      const challenge = b64(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier))));
+      sessionStorage.setItem(KEY, JSON.stringify({verifier,state,created:Date.now()}));
+      const q = new URLSearchParams({response_type:"code",client_id:ID,redirect_uri:REDIRECT,scope:"groups wall",state,code_challenge:challenge,code_challenge_method:"S256"});
+      location.assign(AUTH + "/authorize?" + q);
+    } catch { show("Не удалось начать вход. Проверь, что браузер разрешает сессионное хранилище."); $("login").disabled = false; }
+  }
+  async function callback(q) {
+    let saved;
+    try { saved = JSON.parse(sessionStorage.getItem(KEY)); } catch {}
+    sessionStorage.removeItem(KEY);
+    if (!saved || typeof saved.verifier!=="string" || !saved.state || saved.state!==q.get("state") || Date.now()-saved.created>MAX_AGE || Date.now()<saved.created) {
+      show("Сессия входа устарела или не совпадает. Войди снова в этой вкладке."); return;
+    }
+    if (q.has("error")) { show("ВК отклонил авторизацию или вход был отменён. Проверь разрешения в кабинете."); return; }
+    const code = q.get("code"), device = q.get("device_id");
+    if (!code || !device) { show("ВК не вернул код входа и device_id. Повтори вход."); return; }
+    $("login").disabled = true; show("Обмениваем код авторизации…");
+    try {
+      const r = await post(AUTH+"/oauth2/auth",{grant_type:"authorization_code",redirect_uri:REDIRECT,client_id:ID,code_verifier:saved.verifier,state:saved.state,device_id:device,code});
+      const d = r.data;
+      if (r.http!==200 || !d || d.error || typeof d.access_token!=="string" || d.access_token.length<16) {
+        const err = d && ["invalid_request","invalid_grant","access_denied","invalid_client","unauthorized_client","invalid_scope"].includes(d.error) ? " ("+d.error+")" : "";
+        show("ВК не выдал токен. HTTP "+r.http+err+"."); return;
+      }
+      if (d.state!==saved.state) { show("Ответ ВК не соответствует исходной сессии. Токен отброшен."); return; }
+      token=d.access_token; scopes=safeScopes(d.scope);
+      const n=Number(d.expires_in);
+      until=Date.now()+1000*(Number.isFinite(n)&&n>0?Math.min(n,3600):300);
+      $("after").hidden=false; show(statusPrefix()+"Теперь можно проверить методы API.");
+      timer=setTimeout(()=>{discard();show("Тестовая сессия завершена. Войди снова при необходимости.");},until-Date.now());
+    } catch { show("Не удалось обменять код. Возможна сетевая ошибка или ограничение браузера. Токен не сохранён."); }
+    finally { $("login").disabled = Boolean(token); }
+  }
+  function describe(method,r) {
+    const d=r.data;
+    if(d && Number.isInteger(d.error?.error_code)) return method+": ошибка VK "+d.error.error_code;
+    if(r.http!==200) return method+": HTTP "+r.http;
+    const a=method==="groups.getById"?(Array.isArray(d?.response)?d.response:d?.response?.groups):d?.response?.items;
+    return method+": "+(Array.isArray(a)?"OK, записей "+a.length:"неожиданная структура ответа");
+  }
+  async function probe() {
+    if(!valid()){discard();show("Сессия истекла.");return;}
+    $("probe").disabled=true;
+    const results=[];
+    try {
+      for(const [method,args] of [["groups.getById",{group_id:"vk"}],["wall.get",{domain:"vk",count:"1"}],["groups.search",{q:"Киров",count:"1"}]]) {
+        if(!valid()) break;
+        try { const r=await post(API+method,{...args,v:"5.199",access_token:token});results.push(describe(method,r)); }
+        catch { results.push(method+": нет ответа в браузере (сеть или CORS)"); break; }
+        show(statusPrefix()+results.join("\n"));
+      }
+      if(valid()) show(statusPrefix()+results.join("\n")+"\nДля сравнения с облачным сервером доступен отдельный тест GitHub.");
+    } finally { $("probe").disabled=false; }
+  }
+  $("login").onclick=start; $("probe").onclick=probe;
+  $("copy").onclick=async()=>{if(!valid()){discard();show("Сессия истекла.");return;}try{await navigator.clipboard.writeText(token);show(statusPrefix()+"Токен скопирован. Вставь его только в секрет VK_USER_PROBE_TOKEN своего приватного GitHub-репозитория.");}catch{show(statusPrefix()+"Браузер не разрешил копирование. Разреши доступ к буферу обмена или попробуй другой браузер.");}};
+  $("clear").onclick=()=>{discard();show("Тест завершён. Токен удалён из памяти страницы. При необходимости отзови доступ приложения в ВК.");};
+  window.addEventListener("pagehide",discard);
+  const actual=location.origin+location.pathname;
+  if(actual!==REDIRECT||!window.isSecureContext){show("Эта страница должна быть размещена по ожидаемому HTTPS-адресу GitHub Pages.");return;}
+  const q = new URLSearchParams(location.search);
+  if(location.search||location.hash){history.replaceState(null,"",REDIRECT);}
+  if(q.has("code")||q.has("error")||q.has("device_id")) callback(q).catch(()=>{discard();show("Ошибка сессии. Начни вход заново.");});
+  else { show("Готово к входу. После подтверждения ВК покажем результаты проверки.");$("login").disabled=false; }
+})();
+</script></body></html>
